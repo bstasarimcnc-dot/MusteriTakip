@@ -1,0 +1,33 @@
+name: Windows EXE
+
+on:
+  push:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Qt kur
+        uses: jurplel/install-qt-action@v4
+        with:
+          version: '6.7.*'
+          arch: 'win64_msvc2019_64'
+
+      - name: Derle
+        run: |
+          cmake -B build -DCMAKE_BUILD_TYPE=Release
+          cmake --build build --config Release
+
+      - name: Paketle
+        run: |
+          mkdir MusteriTakip_exe
+          copy build\Release\MusteriTakip.exe MusteriTakip_exe\
+          windeployqt --release MusteriTakip_exe\MusteriTakip.exe
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MusteriTakip-Windows
+          path: MusteriTakip_exe
