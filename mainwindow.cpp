@@ -1,5 +1,6 @@
 #include "mainwindow.h"
 #include "ledgerpage.h"
+#include "monthlyreport.h"
 
 #include <QApplication>
 #include <QDate>
@@ -7,6 +8,7 @@
 #include <QDialog>
 #include <QDialogButtonBox>
 #include <QDir>
+#include <QFile>
 #include <QFileDialog>
 #include <QFileInfo>
 #include <QFormLayout>
@@ -31,6 +33,21 @@
 #include <QUrl>
 #include <QVBoxLayout>
 
+// Her günün ilk açılışında cari.db dosyasını "Yedek" klasörüne kopyalar (son 30 yedek tutulur).
+static void backupDatabase(const QString &dbPath)
+{
+    if (!QFile::exists(dbPath)) return;
+    QDir dir(QFileInfo(dbPath).absolutePath());
+    if (!dir.mkpath("Yedek")) return;
+    const QString target = dir.filePath(
+        "Yedek/cari_" + QDate::currentDate().toString("yyyy-MM-dd") + ".db");
+    if (!QFile::exists(target)) QFile::copy(dbPath, target);
+
+    QDir bdir(dir.filePath("Yedek"));
+    const QStringList files = bdir.entryList({"cari_*.db"}, QDir::Files, QDir::Name);
+    for (int i = 0; i < files.size() - 30; ++i) bdir.remove(files[i]);
+}
+
 MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent)
 {
     setWindowTitle("Müşteri Cari Takip");
@@ -43,8 +60,10 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent)
 // ---------------------------------------------------------------- Veritabanı
 void MainWindow::initDb()
 {
+    const QString dbPath = QApplication::applicationDirPath() + "/cari.db";
+    backupDatabase(dbPath); // veritabanı açılmadan, şema güncellemesinden önce yedekle
     db = QSqlDatabase::addDatabase("QSQLITE");
-    db.setDatabaseName(QApplication::applicationDirPath() + "/cari.db");
+    db.setDatabaseName(dbPath);
     if (!db.open()) {
         QMessageBox::critical(this, "Hata", "Veritabanı açılamadı:\n" + db.lastError().text());
         return;
@@ -109,11 +128,13 @@ void MainWindow::buildUi()
     auto *addBtn = new QPushButton("Yeni Müşteri Ekle");
     auto *delBtn = new QPushButton("Müşteri Sil");
     auto *searchBtn = new QPushButton("Müşteri Ara");
-    for (auto *b : {addBtn, delBtn, searchBtn}) b->setMinimumHeight(40);
+    auto *monthlyBtn = new QPushButton("Aylık Görünüm");
+    for (auto *b : {addBtn, delBtn, searchBtn, monthlyBtn}) b->setMinimumHeight(40);
     customerList = new QListWidget;
     lv->addWidget(addBtn);
     lv->addWidget(delBtn);
     lv->addWidget(searchBtn);
+    lv->addWidget(monthlyBtn);
     lv->addWidget(new QLabel("Müşteriler:"));
     lv->addWidget(customerList, 1);
 
@@ -159,6 +180,7 @@ void MainWindow::buildUi()
     connect(addBtn, &QPushButton::clicked, this, &MainWindow::addCustomer);
     connect(delBtn, &QPushButton::clicked, this, &MainWindow::deleteCustomer);
     connect(searchBtn, &QPushButton::clicked, this, &MainWindow::searchCustomer);
+    connect(monthlyBtn, &QPushButton::clicked, this, &MainWindow::showMonthly);
     connect(customerList, &QListWidget::currentItemChanged, this, &MainWindow::customerChanged);
     connect(nameEdit, &QLineEdit::editingFinished, this, &MainWindow::saveCustomerInfo);
     connect(phoneEdit, &QLineEdit::editingFinished, this, &MainWindow::saveCustomerInfo);
@@ -639,4 +661,11 @@ void MainWindow::sendLedger()
                       + QString::fromLatin1(QUrl::toPercentEncoding(text));
         QDesktopServices::openUrl(QUrl::fromEncoded(url.toLatin1()));
     }
+}
+
+// ---------------------------------------------------------------- Aylık görünüm
+void MainWindow::showMonthly()
+{
+    MonthlyReportDialog dlg(currentCustomerId, nameEdit->text().trimmed(), this);
+    dlg.exec();
 }

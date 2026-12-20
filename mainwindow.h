@@ -31,6 +31,7 @@ private slots:
 
     void exportPdf();
     void sendLedger();
+    void showMonthly();
 
 private:
     void initDb();
