@@ -95,8 +95,10 @@ private:
     void loadData();
     void appendEntryRow(int id, const QString &date, const QString &job, const QString &unit,
                         const QString &price, const QString &qty, const QString &desc,
-                        int color = 0);
-    void appendPayRow(int id, const QString &date, const QString &amount, const QString &desc);
+                        int color = 0, bool skip = false);
+    void appendPayRow(int id, const QString &date, const QString &amount, const QString &desc,
+                      bool skip = false);
+    void applySkipStyle(QTableWidget *t, int row, int lastCol, bool skip);
     void addColorButton(int row);
     void applyRowColor(int row, int colorIdx);
 

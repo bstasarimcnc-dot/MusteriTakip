@@ -99,13 +99,18 @@ void MainWindow::initDb()
            "ledger_id INTEGER NOT NULL REFERENCES ledgers(id) ON DELETE CASCADE,"
            "entry_date TEXT, job_type TEXT, unit TEXT,"
            "unit_price REAL DEFAULT 0, quantity REAL DEFAULT 0, description TEXT,"
-           "color INTEGER DEFAULT 0)");
+           "color INTEGER DEFAULT 0, skip_report INTEGER DEFAULT 0)");
     q.exec("CREATE TABLE IF NOT EXISTS payments ("
            "id INTEGER PRIMARY KEY AUTOINCREMENT,"
            "ledger_id INTEGER NOT NULL REFERENCES ledgers(id) ON DELETE CASCADE,"
-           "pay_date TEXT, amount REAL DEFAULT 0, description TEXT)");
+           "pay_date TEXT, amount REAL DEFAULT 0, description TEXT,"
+           "skip_report INTEGER DEFAULT 0)");
     if (!hasColumn("entries", "color"))
         q.exec("ALTER TABLE entries ADD COLUMN color INTEGER DEFAULT 0");
+    if (!hasColumn("entries", "skip_report"))
+        q.exec("ALTER TABLE entries ADD COLUMN skip_report INTEGER DEFAULT 0");
+    if (!hasColumn("payments", "skip_report"))
+        q.exec("ALTER TABLE payments ADD COLUMN skip_report INTEGER DEFAULT 0");
 
     if (oldSchema) {
         q.exec("INSERT INTO ledgers (customer_id, title, created_date) "

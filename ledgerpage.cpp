@@ -16,8 +16,11 @@
 
 namespace {
 const int E_DATE = 0, E_JOB = 1, E_UNIT = 2, E_PRICE = 3, E_QTY = 4, E_TOTAL = 5,
-          E_DESC = 6, E_COLOR = 7;
-const int P_DATE = 0, P_AMOUNT = 1, P_DESC = 2;
+          E_DESC = 6, E_COLOR = 7, E_SKIP = 8;
+const int P_DATE = 0, P_AMOUNT = 1, P_DESC = 2, P_SKIP = 3;
+
+const char *kSkipTip = "İşaretlenirse bu satır Aylık Görünüm hesabına katılmaz.\n"
+                       "Cari sayfadaki toplam ve bakiye değişmez.";
 
 // 0 = beyaz (standart), 1-3 = göz yormayan pastel tonlar
 const QStringList kRowColors = {"#FFFFFF", "#DDF1DE", "#FFF3C9", "#D9E8F8"};
@@ -46,10 +49,11 @@ LedgerPage::LedgerPage(int ledgerId, const QString &t, bool c, QWidget *parent)
     lay->addWidget(banner);
 
     // --- İş kalemleri tablosu
-    table = new QTableWidget(0, 8);
+    table = new QTableWidget(0, 9);
     table->setHorizontalHeaderLabels({"İşlem Tarihi", "Yapılan İşin Cinsi", "Birimi",
                                       "Birim Fiyatı", "Miktarı", "Toplam Tutar", "Açıklama",
-                                      "Renk"});
+                                      "Renk", "Aylığa\nKatma"});
+    table->horizontalHeaderItem(E_SKIP)->setToolTip(kSkipTip);
     table->setAlternatingRowColors(false); // standart satırlar beyaz
     table->horizontalHeader()->setSectionResizeMode(E_DESC, QHeaderView::Stretch);
     table->setColumnWidth(E_DATE, 100);
@@ -59,6 +63,7 @@ LedgerPage::LedgerPage(int ledgerId, const QString &t, bool c, QWidget *parent)
     table->setColumnWidth(E_QTY, 90);
     table->setColumnWidth(E_TOTAL, 110);
     table->setColumnWidth(E_COLOR, 60);
+    table->setColumnWidth(E_SKIP, 75);
     table->setItemDelegateForColumn(E_DATE, new DateDelegate(table));
     table->setItemDelegateForColumn(E_PRICE, new NumberDelegate(table));
     table->setItemDelegateForColumn(E_QTY, new NumberDelegate(table));
@@ -73,10 +78,13 @@ LedgerPage::LedgerPage(int ledgerId, const QString &t, bool c, QWidget *parent)
     // --- Alt kısım: ödemeler + hesap özeti
     auto *payBox = new QGroupBox("Alınan Ödemeler");
     auto *pv = new QVBoxLayout(payBox);
-    payTable = new QTableWidget(0, 3);
-    payTable->setHorizontalHeaderLabels({"Ödeme Tarihi", "Alınan Tutar", "Açıklama"});
+    payTable = new QTableWidget(0, 4);
+    payTable->setHorizontalHeaderLabels({"Ödeme Tarihi", "Alınan Tutar", "Açıklama",
+                                         "Aylığa\nKatma"});
+    payTable->horizontalHeaderItem(P_SKIP)->setToolTip(kSkipTip);
     payTable->setAlternatingRowColors(true);
-    payTable->horizontalHeader()->setStretchLastSection(true);
+    payTable->horizontalHeader()->setSectionResizeMode(P_DESC, QHeaderView::Stretch);
+    payTable->setColumnWidth(P_SKIP, 75);
     payTable->setColumnWidth(P_DATE, 110);
     payTable->setColumnWidth(P_AMOUNT, 110);
     payTable->setItemDelegateForColumn(P_DATE, new DateDelegate(payTable));
@@ -141,6 +149,22 @@ void LedgerPage::setReadOnly(bool ro)
     kdvRate->setEnabled(!ro);
     for (int r = 0; r < table->rowCount(); ++r)
         if (auto *w = table->cellWidget(r, E_COLOR)) w->setEnabled(!ro);
+
+    // Kapalı sayfada "Aylığa Katma" kutuları da kilitlenir
+    const bool prev = loading;
+    loading = true;
+    auto lock = [&](QTableWidget *t, int col) {
+        for (int r = 0; r < t->rowCount(); ++r) {
+            auto *f = t->item(r, 0);
+            auto *ck = t->item(r, col);
+            if (!f || !ck || f->data(Qt::UserRole).toInt() == 0) continue;
+            ck->setFlags(ro ? (ck->flags() & ~Qt::ItemIsUserCheckable)
+                            : (ck->flags() | Qt::ItemIsUserCheckable));
+        }
+    };
+    lock(table, E_SKIP);
+    lock(payTable, P_SKIP);
+    loading = prev;
 }
 
 // ------------------------------------------------------------ Satır renkleri
@@ -150,7 +174,7 @@ void LedgerPage::applyRowColor(int row, int colorIdx)
     loading = true; // arka plan değişimi kayıt tetiklemesin
     colorIdx = qBound(0, colorIdx, int(kRowColors.size()) - 1);
     if (auto *first = table->item(row, 0)) first->setData(Qt::UserRole + 1, colorIdx);
-    for (int c = 0; c <= E_COLOR; ++c) {
+    for (int c = 0; c <= E_SKIP; ++c) {
         if (auto *it = table->item(row, c)) {
             it->setBackground(QColor(kRowColors[colorIdx]));
             it->setForeground(QColor(Qt::black));
@@ -184,16 +208,22 @@ void LedgerPage::addColorButton(int row)
 // ------------------------------------------------------------ Satır ekleme
 void LedgerPage::appendEntryRow(int id, const QString &date, const QString &job,
                                 const QString &unit, const QString &price,
-                                const QString &qty, const QString &desc, int color)
+                                const QString &qty, const QString &desc, int color, bool skip)
 {
     int r = table->rowCount();
     table->insertRow(r);
-    const QStringList vals = {date, job, unit, price, qty, "", desc, ""};
-    for (int c = 0; c < 8; ++c) {
+    const QStringList vals = {date, job, unit, price, qty, "", desc, "", ""};
+    for (int c = 0; c < 9; ++c) {
         auto *it = new QTableWidgetItem(vals[c]);
         if (c == E_PRICE || c == E_QTY || c == E_TOTAL)
             it->setTextAlignment(Qt::AlignRight | Qt::AlignVCenter);
         if (c == E_TOTAL || c == E_COLOR) it->setFlags(it->flags() & ~Qt::ItemIsEditable);
+        if (c == E_SKIP) // Qt varsayılan olarak işaretlenebilir açar; kaydedilmemiş satırda kapat
+            it->setFlags(it->flags() & ~(Qt::ItemIsEditable | Qt::ItemIsUserCheckable));
+        if (c == E_SKIP && id != 0) {
+            it->setFlags(it->flags() | Qt::ItemIsUserCheckable);
+            it->setCheckState(skip ? Qt::Checked : Qt::Unchecked);
+        }
         table->setItem(r, c, it);
     }
     table->item(r, 0)->setData(Qt::UserRole, id);
@@ -203,20 +233,45 @@ void LedgerPage::appendEntryRow(int id, const QString &date, const QString &job,
         addColorButton(r);
     }
     applyRowColor(r, color);
+    if (skip) applySkipStyle(table, r, E_SKIP, true);
 }
 
 void LedgerPage::appendPayRow(int id, const QString &date, const QString &amount,
-                              const QString &desc)
+                              const QString &desc, bool skip)
 {
     int r = payTable->rowCount();
     payTable->insertRow(r);
-    const QStringList vals = {date, amount, desc};
-    for (int c = 0; c < 3; ++c) {
+    const QStringList vals = {date, amount, desc, ""};
+    for (int c = 0; c < 4; ++c) {
         auto *it = new QTableWidgetItem(vals[c]);
         if (c == P_AMOUNT) it->setTextAlignment(Qt::AlignRight | Qt::AlignVCenter);
+        if (c == P_SKIP) {
+            it->setFlags(it->flags() & ~(Qt::ItemIsEditable | Qt::ItemIsUserCheckable));
+            if (id != 0) {
+                it->setFlags(it->flags() | Qt::ItemIsUserCheckable);
+                it->setCheckState(skip ? Qt::Checked : Qt::Unchecked);
+            }
+        }
         payTable->setItem(r, c, it);
     }
     payTable->item(r, 0)->setData(Qt::UserRole, id);
+    if (skip) applySkipStyle(payTable, r, P_SKIP, true);
+}
+
+// Aylığa katılmayan satırlar gri ve italik görünür
+void LedgerPage::applySkipStyle(QTableWidget *t, int row, int lastCol, bool skip)
+{
+    const bool prev = loading;
+    loading = true;
+    for (int c = 0; c <= lastCol; ++c) {
+        if (auto *it = t->item(row, c)) {
+            QFont f = it->font();
+            f.setItalic(skip);
+            it->setFont(f);
+            it->setForeground(skip ? QColor("#808080") : QColor(Qt::black));
+        }
+    }
+    loading = prev;
 }
 
 void LedgerPage::loadData()
@@ -226,7 +281,8 @@ void LedgerPage::loadData()
     payTable->setRowCount(0);
 
     QSqlQuery q;
-    q.prepare("SELECT id, entry_date, job_type, unit, unit_price, quantity, description, color "
+    q.prepare("SELECT id, entry_date, job_type, unit, unit_price, quantity, description, color, "
+              "skip_report "
               "FROM entries WHERE ledger_id = ? ORDER BY id");
     q.addBindValue(m_id);
     q.exec();
@@ -234,17 +290,18 @@ void LedgerPage::loadData()
         appendEntryRow(q.value(0).toInt(), q.value(1).toString(), q.value(2).toString(),
                        q.value(3).toString(), QString::number(q.value(4).toDouble(), 'f', 2),
                        QString::number(q.value(5).toDouble(), 'g', 10), q.value(6).toString(),
-                       q.value(7).toInt());
+                       q.value(7).toInt(), q.value(8).toInt() != 0);
     appendEntryRow(0, today(), "", "", "", "", "");
 
     QSqlQuery p;
-    p.prepare("SELECT id, pay_date, amount, description FROM payments "
+    p.prepare("SELECT id, pay_date, amount, description, skip_report FROM payments "
               "WHERE ledger_id = ? ORDER BY id");
     p.addBindValue(m_id);
     p.exec();
     while (p.next())
         appendPayRow(p.value(0).toInt(), p.value(1).toString(),
-                     QString::number(p.value(2).toDouble(), 'f', 2), p.value(3).toString());
+                     QString::number(p.value(2).toDouble(), 'f', 2), p.value(3).toString(),
+                     p.value(4).toInt() != 0);
     appendPayRow(0, today(), "", "");
 
     loading = false;
@@ -258,6 +315,19 @@ void LedgerPage::entryChanged(int row, int col)
     auto *first = table->item(row, 0);
     if (!first) return;
     int id = first->data(Qt::UserRole).toInt();
+
+    if (col == E_SKIP) { // "Aylığa Katma" kutusu
+        auto *ck = table->item(row, E_SKIP);
+        if (id == 0 || !ck) return;
+        const bool skip = ck->checkState() == Qt::Checked;
+        QSqlQuery sq;
+        sq.prepare("UPDATE entries SET skip_report = ? WHERE id = ?");
+        sq.addBindValue(skip ? 1 : 0);
+        sq.addBindValue(id);
+        sq.exec();
+        applySkipStyle(table, row, E_SKIP, skip);
+        return;
+    }
 
     const QString date = cell(table, row, E_DATE), job = cell(table, row, E_JOB),
                   unit = cell(table, row, E_UNIT), priceT = cell(table, row, E_PRICE),
@@ -291,6 +361,10 @@ void LedgerPage::entryChanged(int row, int col)
     table->item(row, E_TOTAL)->setText(QString::number(price * qty, 'f', 2));
     if (id == 0) {
         first->setData(Qt::UserRole, q.lastInsertId().toInt());
+        if (auto *ck = table->item(row, E_SKIP)) {
+            ck->setFlags(ck->flags() | Qt::ItemIsUserCheckable);
+            ck->setCheckState(Qt::Unchecked);
+        }
         addColorButton(row);
         appendEntryRow(0, today(), "", "", "", "", "");
     }
@@ -314,12 +388,25 @@ void LedgerPage::deleteEntry()
 }
 
 // ------------------------------------------------------------ Ödemeler
-void LedgerPage::payChanged(int row, int)
+void LedgerPage::payChanged(int row, int col)
 {
     if (loading) return;
     auto *first = payTable->item(row, 0);
     if (!first) return;
     int id = first->data(Qt::UserRole).toInt();
+
+    if (col == P_SKIP) { // "Aylığa Katma" kutusu
+        auto *ck = payTable->item(row, P_SKIP);
+        if (id == 0 || !ck) return;
+        const bool skip = ck->checkState() == Qt::Checked;
+        QSqlQuery sq;
+        sq.prepare("UPDATE payments SET skip_report = ? WHERE id = ?");
+        sq.addBindValue(skip ? 1 : 0);
+        sq.addBindValue(id);
+        sq.exec();
+        applySkipStyle(payTable, row, P_SKIP, skip);
+        return;
+    }
 
     const QString date = cell(payTable, row, P_DATE), amountT = cell(payTable, row, P_AMOUNT),
                   desc = cell(payTable, row, P_DESC);
@@ -346,6 +433,10 @@ void LedgerPage::payChanged(int row, int)
     loading = true;
     if (id == 0) {
         first->setData(Qt::UserRole, q.lastInsertId().toInt());
+        if (auto *ck = payTable->item(row, P_SKIP)) {
+            ck->setFlags(ck->flags() | Qt::ItemIsUserCheckable);
+            ck->setCheckState(Qt::Unchecked);
+        }
         appendPayRow(0, today(), "", "");
     }
     loading = false;

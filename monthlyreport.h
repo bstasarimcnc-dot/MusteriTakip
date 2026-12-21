@@ -31,5 +31,6 @@ private:
     QComboBox *yearCombo;
     QTableWidget *table;
     QLabel *note;
+    QLabel *skipNote;
     QList<Row> m_rows;
 };

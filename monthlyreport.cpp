@@ -50,7 +50,7 @@ MonthlyReportDialog::MonthlyReportDialog(int customerId, const QString &customer
     table = new QTableWidget(0, 7);
     table->setHorizontalHeaderLabels({"Ay", "Yapılan İş\n(KDV Hariç)", "KDV",
                                       "Yapılan İş\n(KDV Dahil)", "Tahsilat",
-                                      "Aylık Fark\n(İş − Tahsilat)", "Kümülatif\nKalan Bakiye"});
+                                      "Aylık Fark\n(İş − Tahsilat)", "Kümülatif\nFark"});
     table->setEditTriggers(QAbstractItemView::NoEditTriggers);
     table->setSelectionBehavior(QAbstractItemView::SelectRows);
     table->setAlternatingRowColors(true);
@@ -62,9 +62,15 @@ MonthlyReportDialog::MonthlyReportDialog(int customerId, const QString &customer
     note->setWordWrap(true);
     lay->addWidget(note);
 
+    skipNote = new QLabel;
+    skipNote->setWordWrap(true);
+    skipNote->setStyleSheet("color:#666;");
+    lay->addWidget(skipNote);
+
     auto *help = new QLabel(
         "Yapılan iş, kalemlerin İşlem Tarihi'ne göre; tahsilat, Ödeme Tarihi'ne göre ilgili aya "
-        "yazılır. Aylık Fark pozitifse o ay tahsil edilenden fazla iş yapılmıştır (kırmızı).");
+        "yazılır. Aylık Fark pozitifse o ay tahsil edilenden fazla iş yapılmıştır (kırmızı). "
+        "Cari sayfasında \"Aylığa Katma\" işaretlenen satırlar bu tabloya katılmaz.");
     help->setWordWrap(true);
     help->setStyleSheet("color:#666;");
     lay->addWidget(help);
@@ -108,7 +114,7 @@ void MonthlyReportDialog::loadData()
                   "SUM(e.unit_price * e.quantity * (1 + COALESCE(l.kdv_rate,20) / 100.0)), "
                   "COUNT(*) "
                   "FROM entries e JOIN ledgers l ON l.id = e.ledger_id "
-                  "WHERE length(e.entry_date) = 10" + custWork + " GROUP BY 1, 2");
+                  "WHERE length(e.entry_date) = 10 AND e.skip_report = 0" + custWork + " GROUP BY 1, 2");
         if (cid >= 0) q.addBindValue(cid);
         q.exec();
         while (q.next()) {
@@ -122,7 +128,7 @@ void MonthlyReportDialog::loadData()
         QSqlQuery b;
         b.prepare("SELECT COUNT(*) FROM entries e JOIN ledgers l ON l.id = e.ledger_id "
                   "WHERE (e.entry_date IS NULL OR length(e.entry_date) <> 10) "
-                  "AND e.unit_price * e.quantity <> 0" + custWork);
+                  "AND e.unit_price * e.quantity <> 0 AND e.skip_report = 0" + custWork);
         if (cid >= 0) b.addBindValue(cid);
         b.exec();
         if (b.next()) badWork += b.value(0).toInt();
@@ -133,7 +139,7 @@ void MonthlyReportDialog::loadData()
         QSqlQuery q;
         q.prepare("SELECT substr(p.pay_date,7,4), substr(p.pay_date,4,2), SUM(p.amount), COUNT(*) "
                   "FROM payments p JOIN ledgers l ON l.id = p.ledger_id "
-                  "WHERE length(p.pay_date) = 10" + custWork + " GROUP BY 1, 2");
+                  "WHERE length(p.pay_date) = 10 AND p.skip_report = 0" + custWork + " GROUP BY 1, 2");
         if (cid >= 0) q.addBindValue(cid);
         q.exec();
         while (q.next()) {
@@ -144,14 +150,40 @@ void MonthlyReportDialog::loadData()
         }
         QSqlQuery b;
         b.prepare("SELECT COUNT(*) FROM payments p JOIN ledgers l ON l.id = p.ledger_id "
-                  "WHERE (p.pay_date IS NULL OR length(p.pay_date) <> 10) AND p.amount <> 0"
+                  "WHERE (p.pay_date IS NULL OR length(p.pay_date) <> 10) AND p.amount <> 0 "
+                  "AND p.skip_report = 0"
                   + custWork);
         if (cid >= 0) b.addBindValue(cid);
         b.exec();
         if (b.next()) badPay += b.value(0).toInt();
     }
 
-    // Kümülatif bakiye: tüm yıllar üzerinden kronolojik toplam (yıl filtresinden etkilenmez)
+    // "Aylığa Katma" işaretli kayıtlar: tabloya girmez, ama kullanıcı görsün diye toplamı yazılır
+    {
+        QSqlQuery s1, s2;
+        s1.prepare("SELECT COUNT(*), COALESCE(SUM(e.unit_price * e.quantity), 0) "
+                   "FROM entries e JOIN ledgers l ON l.id = e.ledger_id "
+                   "WHERE e.skip_report = 1" + custWork);
+        if (cid >= 0) s1.addBindValue(cid);
+        s1.exec();
+        s2.prepare("SELECT COUNT(*), COALESCE(SUM(p.amount), 0) "
+                   "FROM payments p JOIN ledgers l ON l.id = p.ledger_id "
+                   "WHERE p.skip_report = 1" + custWork);
+        if (cid >= 0) s2.addBindValue(cid);
+        s2.exec();
+        int wc = 0, pc = 0;
+        double wsum = 0, psum = 0;
+        if (s1.next()) { wc = s1.value(0).toInt(); wsum = s1.value(1).toDouble(); }
+        if (s2.next()) { pc = s2.value(0).toInt(); psum = s2.value(1).toDouble(); }
+        if (wc + pc > 0)
+            skipNote->setText(QString("Aylığa katılmayan (işaretli) kayıtlar, tüm yıllar: %1 iş kalemi "
+                                      "(%2 TL, KDV hariç), %3 ödeme (%4 TL).")
+                                  .arg(wc).arg(money(wsum)).arg(pc).arg(money(psum)));
+        else
+            skipNote->clear();
+    }
+
+    // Kümülatif fark: tüm yıllar üzerinden kronolojik toplam (yıl filtresinden etkilenmez)
     m_rows.clear();
     double running = 0;
     for (Row r : byMonth) { // QMap anahtara göre sıralı gezer
