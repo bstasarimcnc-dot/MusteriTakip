@@ -26,7 +26,7 @@ const char *kSkipTip = "İşaretlenirse bu satır Aylık Görünüm hesabına ka
 const QStringList kRowColors = {"#FFFFFF", "#DDF1DE", "#FFF3C9", "#D9E8F8"};
 
 QString today() { return QDate::currentDate().toString("dd.MM.yyyy"); }
-QString money(double v) { return QString::number(v, 'f', 2) + " TL"; }
+QString money(double v) { return formatMoney(v) + " TL"; }
 QString cell(QTableWidget *t, int r, int c)
 {
     auto *it = t->item(r, c);
@@ -101,6 +101,7 @@ LedgerPage::LedgerPage(int ledgerId, const QString &t, bool c, QWidget *parent)
     kdvRate = new QDoubleSpinBox;
     kdvRate->setRange(0, 100);
     kdvRate->setSuffix(" %");
+    kdvRate->setLocale(trLocale()); // 20,00 %
     totalLabel = new QLabel;
     kdvLabel = new QLabel;
     grandLabel = new QLabel;
@@ -229,7 +230,7 @@ void LedgerPage::appendEntryRow(int id, const QString &date, const QString &job,
     table->item(r, 0)->setData(Qt::UserRole, id);
     if (id != 0) {
         table->item(r, E_TOTAL)->setText(
-            QString::number(parseNumber(price) * parseNumber(qty), 'f', 2));
+            formatMoney(parseNumber(price) * parseNumber(qty)));
         addColorButton(r);
     }
     applyRowColor(r, color);
@@ -288,8 +289,8 @@ void LedgerPage::loadData()
     q.exec();
     while (q.next())
         appendEntryRow(q.value(0).toInt(), q.value(1).toString(), q.value(2).toString(),
-                       q.value(3).toString(), QString::number(q.value(4).toDouble(), 'f', 2),
-                       QString::number(q.value(5).toDouble(), 'g', 10), q.value(6).toString(),
+                       q.value(3).toString(), formatMoney(q.value(4).toDouble()),
+                       formatQty(q.value(5).toDouble()), q.value(6).toString(),
                        q.value(7).toInt(), q.value(8).toInt() != 0);
     appendEntryRow(0, today(), "", "", "", "", "");
 
@@ -300,7 +301,7 @@ void LedgerPage::loadData()
     p.exec();
     while (p.next())
         appendPayRow(p.value(0).toInt(), p.value(1).toString(),
-                     QString::number(p.value(2).toDouble(), 'f', 2), p.value(3).toString(),
+                     formatMoney(p.value(2).toDouble()), p.value(3).toString(),
                      p.value(4).toInt() != 0);
     appendPayRow(0, today(), "", "");
 
@@ -358,7 +359,10 @@ void LedgerPage::entryChanged(int row, int col)
     }
 
     loading = true;
-    table->item(row, E_TOTAL)->setText(QString::number(price * qty, 'f', 2));
+    table->item(row, E_TOTAL)->setText(formatMoney(price * qty));
+    // girilen sayıyı Türkçe düzene çevir (1000 -> 1.000,00)
+    if (!priceT.trimmed().isEmpty()) table->item(row, E_PRICE)->setText(formatMoney(price));
+    if (!qtyT.trimmed().isEmpty()) table->item(row, E_QTY)->setText(formatQty(qty));
     if (id == 0) {
         first->setData(Qt::UserRole, q.lastInsertId().toInt());
         if (auto *ck = table->item(row, E_SKIP)) {
@@ -431,6 +435,7 @@ void LedgerPage::payChanged(int row, int col)
     }
 
     loading = true;
+    if (!amountT.trimmed().isEmpty()) payTable->item(row, P_AMOUNT)->setText(formatMoney(amount));
     if (id == 0) {
         first->setData(Qt::UserRole, q.lastInsertId().toInt());
         if (auto *ck = payTable->item(row, P_SKIP)) {
@@ -524,9 +529,9 @@ QString LedgerPage::reportHtml(const QString &headerHtml) const
         double qty = parseNumber(cell(table, r, E_QTY));
         total += price * qty;
         h += "<tr>" + td(cell(table, r, E_DATE), bg) + td(cell(table, r, E_JOB), bg)
-           + td(cell(table, r, E_UNIT), bg) + td(QString::number(price, 'f', 2), bg, "right")
-           + td(QString::number(qty, 'g', 10), bg, "right")
-           + td(QString::number(price * qty, 'f', 2), bg, "right")
+           + td(cell(table, r, E_UNIT), bg) + td(formatMoney(price), bg, "right")
+           + td(formatQty(qty), bg, "right")
+           + td(formatMoney(price * qty), bg, "right")
            + td(cell(table, r, E_DESC), bg) + "</tr>";
     }
     h += "</tbody></table>";
@@ -540,7 +545,7 @@ QString LedgerPage::reportHtml(const QString &headerHtml) const
         double a = parseNumber(cell(payTable, r, P_AMOUNT));
         paid += a;
         payRows += "<tr>" + td(cell(payTable, r, P_DATE), "#FFFFFF")
-                 + td(QString::number(a, 'f', 2), "#FFFFFF", "right")
+                 + td(formatMoney(a), "#FFFFFF", "right")
                  + td(cell(payTable, r, P_DESC), "#FFFFFF") + "</tr>";
     }
     if (!payRows.isEmpty()) {

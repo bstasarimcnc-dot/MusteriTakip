@@ -1,6 +1,7 @@
 #pragma once
 #include <QDateEdit>
 #include <QLineEdit>
+#include <QLocale>
 #include <QRegularExpression>
 #include <QRegularExpressionValidator>
 #include <QStyledItemDelegate>
@@ -11,11 +12,41 @@ class QLabel;
 class QDoubleSpinBox;
 class QPushButton;
 
-// "12,5" / "12.5" -> double
+// Türkçe sayı düzeni: binlik ayracı nokta, ondalık ayracı virgül (1.234.567,50)
+inline QLocale trLocale() { return QLocale(QLocale::Turkish, QLocale::Turkey); }
+
+// Para: 1234.5 -> "1.234,50"
+inline QString formatMoney(double v) { return trLocale().toString(v, 'f', 2); }
+
+// Miktar: gereksiz sıfırlar atılır. 1000 -> "1.000", 2.5 -> "2,5", 0.125 -> "0,125"
+inline QString formatQty(double v)
+{
+    QString s = QString::number(v, 'f', 6);
+    while (s.endsWith('0')) s.chop(1);
+    if (s.endsWith('.')) s.chop(1);
+    const int dot = s.indexOf('.');
+    const int decimals = dot < 0 ? 0 : s.length() - dot - 1;
+    return trLocale().toString(v, 'f', decimals);
+}
+
+// Girilen metni sayıya çevirir. Kabul edilen yazımlar:
+//   "1.234,50" "1234,5" "1234.5" "12,5" "12.5" "1.000" (=1000) "1.234.567" (=1234567)
+// Virgül varsa noktalar binlik ayracıdır. Virgül yoksa tek nokta, tam olarak 3 haneli bir
+// gruptan önce geliyorsa binlik (1.000), aksi halde ondalık sayılır (12.5, 0.500).
 inline double parseNumber(const QString &s)
 {
     QString t = s.trimmed();
-    t.replace(',', '.');
+    t.remove(' ');
+    if (t.isEmpty()) return 0.0;
+    if (t.contains(',')) {
+        t.remove('.');
+        t.replace(',', '.');
+    } else if (t.count('.') > 1) {
+        t.remove('.');
+    } else if (t.count('.') == 1 && !t.startsWith("0.")) {
+        static const QRegularExpression grouped("^\\d{1,3}\\.\\d{3}$");
+        if (grouped.match(t).hasMatch()) t.remove('.');
+    }
     bool ok;
     double v = t.toDouble(&ok);
     return ok ? v : 0.0;
@@ -59,7 +90,7 @@ public:
     {
         auto *e = new QLineEdit(parent);
         e->setValidator(new QRegularExpressionValidator(
-            QRegularExpression("^\\d*([.,]\\d*)?$"), e));
+            QRegularExpression("^[0-9.]*(,[0-9]*)?$"), e)); // rakam, nokta, tek virgül
         e->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
         return e;
     }

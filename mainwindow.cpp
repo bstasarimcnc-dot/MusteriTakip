@@ -477,7 +477,7 @@ void MainWindow::toggleLedgerClosed()
     if (!p->closed && p->remaining() > 0.005) {
         if (QMessageBox::question(this, "Sayfayı Kapat",
                 QString("Bu sayfada %1 TL bakiye kalmış görünüyor. Yine de kapatılsın mı?")
-                    .arg(QString::number(p->remaining(), 'f', 2))) != QMessageBox::Yes)
+                    .arg(formatMoney(p->remaining()))) != QMessageBox::Yes)
             return;
     }
     setLedgerClosed(p, !p->closed);
@@ -641,7 +641,7 @@ void MainWindow::sendLedger()
 
     const QString name = nameEdit->text().trimmed();
     const QString dateStr = QDate::currentDate().toString("dd.MM.yyyy");
-    const QString balance = QString::number(page->remaining(), 'f', 2);
+    const QString balance = formatMoney(page->remaining());
     const QString text = QString("Sayın %1,\n\n%2 tarihli cari hesap özetiniz ekte yer "
                                  "almaktadır.\nGüncel kalan bakiyeniz: %3 TL\n\nİyi çalışmalar.")
                              .arg(name, dateStr, balance);
